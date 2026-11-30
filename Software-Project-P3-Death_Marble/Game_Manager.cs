@@ -12,6 +12,7 @@ namespace Software_Project_P3_Death_Marble
     {
         private const int MaxRound = 40;
         private const int SuddenDeathRound = 21;
+        private const int TrapPlacementRange = 5;
 
         private sealed record SuddenDeathMilestone(
             int Round,
@@ -33,8 +34,10 @@ namespace Software_Project_P3_Death_Marble
         private readonly Dictionary<int, int> prisonTurns = new();
         private readonly Dictionary<int, int> previousTileIndices = new();
         private readonly HashSet<int> appliedSuddenDeathMilestones = new();
+        private readonly Dictionary<int, PlacedTrap> traps = new();
         private List<int> turnOrder = new();
         private PendingCardTarget? pendingCardTarget;
+        private PendingTrapPlacement? pendingTrapPlacement;
         private int? pendingTeleportPlayer;
         private int pendingTeleportSourceTile = -1;
         private bool disposed;
@@ -46,6 +49,10 @@ namespace Software_Project_P3_Death_Marble
             bool IsImmediateCard,
             bool EndsTurnAfterResolution);
 
+        private sealed record PlacedTrap(int OwnerId, int Damage);
+        private sealed record PendingTrapPlacement(
+            Player Owner, CardData Card, int? SelectedOther, List<int> TileIndices);
+
         public List<Player> Players { get; private set; } = new();
         public StageData? CurrentStage { get; private set; }
         public int CurrentPlayerIndex { get; private set; }
@@ -56,7 +63,7 @@ namespace Software_Project_P3_Death_Marble
         public bool HasRolledThisTurn { get; private set; }
         public bool IsWaitingForPath { get; private set; }
         public bool IsWaitingForTeleport => pendingTeleportPlayer.HasValue;
-        public bool IsWaitingForCardTarget => pendingCardTarget != null;
+        public bool IsWaitingForCardTarget => pendingCardTarget != null || pendingTrapPlacement != null;
         public Player CurrentPlayer => Players.Single(player => player.Id == CurrentPlayerId);
         public int CurrentPlayerId => turnOrder.Count == 0 ? -1 : turnOrder[CurrentPlayerIndex];
 
@@ -98,6 +105,9 @@ namespace Software_Project_P3_Death_Marble
                     case GameCommandType.SelectCardTarget:
                         SelectCardTarget(command.PlayerId);
                         break;
+                    case GameCommandType.SelectTrapTile:
+                        SelectTrapTile(command.TileIndex);
+                        break;
                     case GameCommandType.CancelCardTarget:
                         CancelCardTarget();
                         break;
@@ -135,6 +145,7 @@ namespace Software_Project_P3_Death_Marble
             prisonTurns.Clear();
             previousTileIndices.Clear();
             appliedSuddenDeathMilestones.Clear();
+            traps.Clear();
             foreach (int id in turnOrder)
             {
                 prisonTurns[id] = 0;
@@ -151,6 +162,7 @@ namespace Software_Project_P3_Death_Marble
             pendingTeleportPlayer = null;
             pendingTeleportSourceTile = -1;
             pendingCardTarget = null;
+            pendingTrapPlacement = null;
 
             Log("게임이 초기화되었습니다.");
             Log("턴 순서: " + string.Join(" → ", turnOrder.Select(id => $"P{id}")));
@@ -207,7 +219,7 @@ namespace Software_Project_P3_Death_Marble
                 Publish(
                     GameMessageType.PathSelectionRequired,
                     playerId: CurrentPlayer.Id,
-                    pathOptions: BuildPathOptions(currentTile));
+                    pathOptions: BuildPathOptions(currentTile, previousTileIndices[CurrentPlayer.Id]));
                 return;
             }
 
@@ -222,12 +234,8 @@ namespace Software_Project_P3_Death_Marble
             MoveToTile(CurrentPlayer, currentTile.Next[0]);
         }
 
-        private List<PathChoiceOption> BuildPathOptions(TileData currentTile)
+        private List<PathChoiceOption> BuildPathOptions(TileData currentTile, int previousIndex)
         {
-            int previousIndex = previousTileIndices.TryGetValue(CurrentPlayer.Id, out int index)
-                ? index
-                : -1;
-
             List<PathChoiceOption> options = currentTile.Next
                 .Select((tile, pathIndex) => new PathChoiceOption
                 {
@@ -326,7 +334,7 @@ namespace Software_Project_P3_Death_Marble
             if (pathIndex < 0 || pathIndex >= choices.Count)
                 throw new ArgumentOutOfRangeException(nameof(pathIndex));
 
-            PathChoiceOption? selectedPath = BuildPathOptions(currentTile)
+            PathChoiceOption? selectedPath = BuildPathOptions(currentTile, previousTileIndices[CurrentPlayer.Id])
                 .FirstOrDefault(option => option.PathIndex == pathIndex);
             if (selectedPath == null || !selectedPath.IsSelectable)
                 return;
@@ -404,9 +412,10 @@ namespace Software_Project_P3_Death_Marble
             if (requiresTeleportChoice)
                 return;
 
+            TriggerTrap(player);
             if (CheckGameOver())
                 return;
-            if (pendingCardTarget != null)
+            if (IsWaitingForCardTarget)
             {
                 Publish(GameMessageType.StateChanged);
                 return;
@@ -526,8 +535,15 @@ namespace Software_Project_P3_Death_Marble
             bool isImmediateCard,
             bool endsTurn)
         {
+            if (card.HasTrapEffect && GetTrapPlacementTiles(owner).Count == 0)
+            {
+                Log($"{owner.Name}: 함정을 설치할 수 있는 타일이 없습니다.");
+                return;
+            }
+
             bool needsTarget = (card.Effects ?? new List<EffectData>()).Any(effect =>
-                effect.Type != EffectType.None && effect.Target == TargetType.Other);
+                effect.Type is not (EffectType.None or EffectType.Trap) &&
+                effect.Target == TargetType.Other);
             if (needsTarget)
             {
                 List<int> targets = turnOrder
@@ -551,6 +567,12 @@ namespace Software_Project_P3_Death_Marble
                     return;
                 }
                 Log($"{owner.Name}: 선택 가능한 대상이 없습니다.");
+            }
+
+            if (card.HasTrapEffect)
+            {
+                BeginTrapPlacement(owner, card, selectedOther: null);
+                return;
             }
 
             ResolveCardEffects(owner, card, selectedOther: null);
@@ -577,6 +599,12 @@ namespace Software_Project_P3_Death_Marble
 
             pendingCardTarget = null;
             Player owner = Players.Single(player => player.Id == pending.OwnerId);
+            if (pending.Card.HasTrapEffect)
+            {
+                BeginTrapPlacement(owner, pending.Card, target.Id);
+                return;
+            }
+
             ResolveCardEffects(owner, pending.Card, target.Id);
             if (!pending.IsImmediateCard)
                 owner.RemoveCard(pending.Card);
@@ -592,18 +620,118 @@ namespace Software_Project_P3_Death_Marble
 
         private void CancelCardTarget()
         {
-            if (pendingCardTarget == null || pendingCardTarget.IsImmediateCard)
+            if (pendingTrapPlacement == null &&
+                (pendingCardTarget == null || pendingCardTarget.IsImmediateCard))
                 return;
 
             pendingCardTarget = null;
+            pendingTrapPlacement = null;
             Publish(GameMessageType.StateChanged);
+        }
+
+        private List<int> GetTrapPlacementTiles(Player owner)
+        {
+            List<int> candidates = new();
+            int origin = GetTileIndex(owner.CurrentTile);
+            if (CurrentStage == null || origin < 0)
+                return candidates;
+
+            MapData map = CurrentStage.Map;
+            int startIndex = GetTileIndex(map.Start);
+            HashSet<int> occupied = Players.Select(player => GetTileIndex(player.CurrentTile)).ToHashSet();
+            int previousIndex = previousTileIndices[owner.Id];
+            // At a fork, available exits depend on the tile we entered from.
+            HashSet<(int Tile, int Previous)> visited = new() { (origin, previousIndex) };
+            HashSet<int> eligible = new();
+            Queue<(int Tile, int Previous, int Distance)> queue = new();
+            queue.Enqueue((origin, previousIndex, 0));
+
+            while (queue.TryDequeue(out var step))
+            {
+                if (step.Distance >= TrapPlacementRange)
+                    continue;
+
+                TileData tile = map.Tiles[step.Tile];
+                IEnumerable<int> nextIndices = tile.Next.Count <= 1
+                    ? tile.Next.Select(GetTileIndex)
+                    : BuildPathOptions(tile, step.Previous)
+                        .Where(option => option.IsSelectable)
+                        .Select(option => option.TileIndex);
+
+                foreach (int next in nextIndices)
+                {
+                    if (next < 0 || !visited.Add((next, step.Tile)))
+                        continue;
+
+                    queue.Enqueue((next, step.Tile, step.Distance + 1));
+                    if (map.Tiles[next].Type == TileType.Zone && next != startIndex &&
+                        !occupied.Contains(next) && !traps.ContainsKey(next) && eligible.Add(next))
+                    {
+                        candidates.Add(next);
+                    }
+                }
+            }
+
+            return candidates;
+        }
+
+        private void BeginTrapPlacement(Player owner, CardData card, int? selectedOther)
+        {
+            pendingTrapPlacement = new PendingTrapPlacement(
+                owner, card, selectedOther, GetTrapPlacementTiles(owner));
+            Publish(GameMessageType.StateChanged);
+        }
+
+        private void SelectTrapTile(int tileIndex)
+        {
+            if (pendingTrapPlacement is not { } pending ||
+                !pending.TileIndices.Contains(tileIndex) ||
+                !GetTrapPlacementTiles(pending.Owner).Contains(tileIndex))
+            {
+                return;
+            }
+
+            int damage = (int)Math.Min(int.MaxValue, pending.Card.Effects
+                .Where(effect => effect.Type == EffectType.Trap)
+                .Sum(effect => (long)Math.Max(0, effect.Amount) * Math.Clamp(effect.Count, 0, 50)));
+            if (!pending.Owner.RemoveCard(pending.Card))
+                return;
+
+            traps.Add(tileIndex, new PlacedTrap(pending.Owner.Id, damage));
+            pendingTrapPlacement = null;
+            Log($"{pending.Owner.Name}: {tileIndex}번 타일에 함정을 설치했습니다.");
+            ResolveCardEffects(pending.Owner, pending.Card, pending.SelectedOther);
+
+            if (CheckGameOver())
+                return;
+            if (pending.Owner.IsEliminated)
+                EndTurn();
+            else
+                Publish(GameMessageType.StateChanged);
+        }
+
+        private void TriggerTrap(Player player)
+        {
+            int tileIndex = GetTileIndex(player.CurrentTile);
+            if (player.IsEliminated || !traps.TryGetValue(tileIndex, out PlacedTrap? trap) ||
+                trap.OwnerId == player.Id)
+            {
+                return;
+            }
+
+            traps.Remove(tileIndex);
+            Log($"{player.Name}: {tileIndex}번 타일의 함정 발동!");
+            ChangeHP(player, -trap.Damage);
         }
 
         private void ResolveCardEffects(Player owner, CardData card, int? selectedOther)
         {
+            Dictionary<int, int> originalTiles = Players.ToDictionary(
+                player => player.Id, player => GetTileIndex(player.CurrentTile));
+
             foreach (EffectData effect in card.Effects ?? new List<EffectData>())
             {
-                if (effect.Type == EffectType.None)
+                if (effect.Type is EffectType.None or EffectType.Trap)
                     continue;
 
                 int repeat = Math.Clamp(effect.Count, 0, 50);
@@ -635,6 +763,12 @@ namespace Software_Project_P3_Death_Marble
                         }
                     }
                 }
+            }
+
+            foreach (Player player in Players)
+            {
+                if (originalTiles[player.Id] != GetTileIndex(player.CurrentTile))
+                    TriggerTrap(player);
             }
         }
 
@@ -730,7 +864,7 @@ namespace Software_Project_P3_Death_Marble
             {
                 Name = card.Name,
                 Description = card.Description,
-                Usable = card.Usable,
+                Usable = card.Usable || card.HasTrapEffect,
                 Effects = (card.Effects ?? new List<EffectData>())
                     .Select(effect => new EffectData
                     {
@@ -806,6 +940,7 @@ namespace Software_Project_P3_Death_Marble
             pendingTeleportPlayer = null;
             pendingTeleportSourceTile = -1;
             pendingCardTarget = null;
+            pendingTrapPlacement = null;
             RemainingMoves = 0;
             HasRolledThisTurn = false;
 
@@ -890,6 +1025,7 @@ namespace Software_Project_P3_Death_Marble
             IsWaitingForPath = false;
             pendingTeleportPlayer = null;
             pendingCardTarget = null;
+            pendingTrapPlacement = null;
             RemainingMoves = 0;
             HasRolledThisTurn = false;
             string message = winner == null
@@ -953,7 +1089,9 @@ namespace Software_Project_P3_Death_Marble
                 HasRolledThisTurn = HasRolledThisTurn,
                 IsWaitingForPath = IsWaitingForPath,
                 IsWaitingForTeleport = IsWaitingForTeleport,
-                IsWaitingForCardTarget = IsWaitingForCardTarget
+                IsWaitingForCardTarget = IsWaitingForCardTarget,
+                TrapPlacementTiles = pendingTrapPlacement?.TileIndices.ToList() ?? new(),
+                TrappedTiles = traps.Keys.ToList()
             };
         }
 

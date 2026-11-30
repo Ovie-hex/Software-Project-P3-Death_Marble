@@ -326,7 +326,7 @@ namespace Software_Project_P3_Death_Marble
                     if (entry == null)
                         errorMessage = "편집할 카드를 선택하세요.";
                     else
-                        entry.Card.Usable = request.IsChecked;
+                        entry.Card.Usable = request.IsChecked || entry.Card.HasTrapEffect;
                     break;
 
                 case StageEditorCardAction.AddEffect:
@@ -358,7 +358,11 @@ namespace Software_Project_P3_Death_Marble
                     if (effect == null || !Enum.IsDefined(request.EffectType))
                         errorMessage = "효과 유형을 선택하세요.";
                     else
+                    {
                         effect.Type = request.EffectType;
+                        if (effect.Type == EffectType.Trap)
+                            entry!.Card.Usable = true;
+                    }
                     break;
 
                 case StageEditorCardAction.SetEffectTarget:

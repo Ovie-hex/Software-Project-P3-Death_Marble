@@ -180,6 +180,28 @@
                         </StackPanel>
                     </Border>
 
+                    <Border x:Name="TrapPlacementOverlay"
+                            Grid.Row="1"
+                            Panel.ZIndex="12"
+                            Visibility="Collapsed"
+                            HorizontalAlignment="Center"
+                            VerticalAlignment="Top"
+                            Margin="0,12,0,0"
+                            Padding="10,7"
+                            Background="#E01B1014"
+                            BorderBrush="Violet"
+                            BorderThickness="2">
+                        <StackPanel Orientation="Horizontal">
+                            <TextBlock Text="함정을 설치할 보라색 타일을 클릭하세요."
+                                       VerticalAlignment="Center"
+                                       Foreground="White"/>
+                            <Button Content="취소"
+                                    Margin="12,0,0,0"
+                                    Padding="10,3"
+                                    Click="CancelTargetButton_Click"/>
+                        </StackPanel>
+                    </Border>
+
                     <Border x:Name="TeleportTargetOverlay"
                             Grid.Row="1"
                             Panel.ZIndex="12"

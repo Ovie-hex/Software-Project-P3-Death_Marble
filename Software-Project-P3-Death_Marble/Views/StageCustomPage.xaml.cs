@@ -898,7 +898,6 @@ namespace Software_Project_P3_Death_Marble.Views
             bool hasCard = selectedCardEntry != null;
             CardNameTextBox.IsEnabled = hasCard;
             CardCountTextBox.IsEnabled = hasCard;
-            CardUsableCheckBox.IsEnabled = hasCard;
             CardDescriptionTextBox.IsEnabled = hasCard;
             AddEffectButton.IsEnabled = hasCard;
             DeleteCardButton.IsEnabled = hasCard;
@@ -934,7 +933,10 @@ namespace Software_Project_P3_Death_Marble.Views
 
             bool hasEffect = selectedEffect != null;
             EffectTypeCombo.IsEnabled = hasEffect;
-            EffectTargetCombo.IsEnabled = hasEffect;
+            CardUsableCheckBox.IsEnabled = selectedCardEntry != null &&
+                !selectedCardEntry.Card.HasTrapEffect;
+            CardUsableCheckBox.IsChecked = selectedCardEntry?.Card.Usable == true;
+            EffectTargetCombo.IsEnabled = hasEffect && selectedEffect!.Type != EffectType.Trap;
             EffectCountTextBox.IsEnabled = hasEffect;
             EffectAmountTextBox.IsEnabled = hasEffect &&
                 selectedEffect!.Type != EffectType.Teleport &&

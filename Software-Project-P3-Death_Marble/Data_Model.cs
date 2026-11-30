@@ -32,6 +32,7 @@ namespace Software_Project_P3_Death_Marble
         Heal = 2,
         Teleport = 4,
         Swap = 5,
+        Trap = 6,
     }
 
     public enum TargetType
@@ -194,6 +195,8 @@ namespace Software_Project_P3_Death_Marble
         public string Description { get; set; } = "해당 카드의 설명을 입력하세요.";
         public bool Usable { get; set; } = true;
         public List<EffectData> Effects { get; set; } = [new()];
+
+        internal bool HasTrapEffect => Effects?.Any(effect => effect.Type == EffectType.Trap) == true;
     }
 
     public class EffectData

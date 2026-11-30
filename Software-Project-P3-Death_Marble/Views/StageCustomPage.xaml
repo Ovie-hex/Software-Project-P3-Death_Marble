@@ -429,6 +429,7 @@
                                     <ComboBoxItem Content="회복" Tag="Heal"/>
                                     <ComboBoxItem Content="텔레포트" Tag="Teleport"/>
                                     <ComboBoxItem Content="스왑" Tag="Swap"/>
+                                    <ComboBoxItem Content="함정 설치 (피해)" Tag="Trap"/>
                                 </ComboBox>
 
                                 <TextBlock Text="대상"

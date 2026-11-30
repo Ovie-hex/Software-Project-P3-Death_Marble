@@ -28,6 +28,8 @@ namespace Software_Project_P3_Death_Marble.Views
         private readonly Dictionary<int, List<CardData>> playerCards = new();
         private readonly Dictionary<int, int> prisonTurns = new();
         private readonly List<Point> tilePositions = new();
+        private readonly List<Border> boardTiles = new();
+        private readonly Dictionary<int, TextBlock> trapIcons = new();
         private GameStateSnapshot? gameState;
 
         private readonly ScaleTransform boardScale = new(1, 1);
@@ -45,6 +47,8 @@ namespace Software_Project_P3_Death_Marble.Views
         private int movingPlayer;
         private int? pendingTeleportPlayer;
         private int pendingTeleportSourceTile = -1;
+        private bool IsSelectingBoardTile => pendingTeleportPlayer.HasValue ||
+            gameState?.TrapPlacementTiles.Count > 0;
 
         private bool isMoving;
         private bool isRolling;
@@ -56,7 +60,7 @@ namespace Software_Project_P3_Death_Marble.Views
         private bool hasRolledThisTurn;
         private bool isRollPressActive;
         private bool isChoosingDice;
-        private bool isTeleportClickCandidate;
+        private bool isTileClickCandidate;
 
         private int? hoveredDiceChoice;
 
@@ -249,6 +253,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
             Dictionary<int, int> previousHp = playerHP.ToDictionary(entry => entry.Key, entry => entry.Value);
 
+            UpdateTrapTiles(snapshot);
             gameState = snapshot;
             currentRound = snapshot.CurrentRound;
             turnIndex = Math.Max(0, snapshot.TurnOrder.IndexOf(snapshot.CurrentPlayerId));
@@ -301,10 +306,11 @@ namespace Software_Project_P3_Death_Marble.Views
                 pendingTeleportPlayer = null;
                 pendingTeleportSourceTile = -1;
                 TeleportTargetOverlay.Visibility = Visibility.Collapsed;
-                BoardViewport.Cursor = Cursors.Hand;
+                BoardViewport.Cursor = IsSelectingBoardTile ? Cursors.Cross : Cursors.Hand;
             }
 
-            if (!snapshot.IsWaitingForCardTarget && pendingTargetOwner >= 0)
+            if ((!snapshot.IsWaitingForCardTarget || snapshot.TrapPlacementTiles.Count > 0) &&
+                pendingTargetOwner >= 0)
             {
                 pendingTargetCardIndex = -1;
                 pendingTargetOwner = -1;
@@ -312,6 +318,47 @@ namespace Software_Project_P3_Death_Marble.Views
                 CardTargetOverlay.Visibility = Visibility.Collapsed;
                 CardTargetButtons.Children.Clear();
             }
+        }
+
+        private void UpdateTrapTiles(GameStateSnapshot snapshot)
+        {
+            List<int> candidates = snapshot.TrapPlacementTiles;
+            foreach (int index in (gameState?.TrapPlacementTiles ?? new()).Except(candidates))
+            {
+                boardTiles[index].Background = new SolidColorBrush(Color.FromRgb(53, 35, 41));
+                boardTiles[index].BorderBrush = Brushes.Goldenrod;
+            }
+
+            foreach (int index in candidates.Except(gameState?.TrapPlacementTiles ?? new()))
+            {
+                boardTiles[index].Background = Brushes.DarkMagenta;
+                boardTiles[index].BorderBrush = Brushes.Violet;
+            }
+
+            foreach (int index in trapIcons.Keys.Except(snapshot.TrappedTiles).ToList())
+            {
+                ((Grid)boardTiles[index].Child).Children.Remove(trapIcons[index]);
+                trapIcons.Remove(index);
+            }
+
+            foreach (int index in snapshot.TrappedTiles.Except(trapIcons.Keys))
+            {
+                TextBlock icon = new()
+                {
+                    Text = "⚠",
+                    FontSize = 30,
+                    Foreground = Brushes.Violet,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "함정"
+                };
+                ((Grid)boardTiles[index].Child).Children.Add(icon);
+                trapIcons.Add(index, icon);
+            }
+
+            TrapPlacementOverlay.Visibility = candidates.Count > 0
+                ? Visibility.Visible
+                : Visibility.Collapsed;
         }
 
         private Brush GetPlayerColor(int player)
@@ -330,6 +377,8 @@ namespace Software_Project_P3_Death_Marble.Views
         {
             BoardCanvas.Children.Clear();
             tilePositions.Clear();
+            boardTiles.Clear();
+            trapIcons.Clear();
 
             List<TileData> mapTiles = stage.Map.Tiles;
             TileData startTile = stage.Map.Start!;
@@ -416,6 +465,7 @@ namespace Software_Project_P3_Death_Marble.Views
                 Canvas.SetLeft(tile, point.X);
                 Canvas.SetTop(tile, point.Y);
                 BoardCanvas.Children.Add(tile);
+                boardTiles.Add(tile);
             }
         }
 
@@ -779,20 +829,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
         private void BoardViewport_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
         {
-            if (pendingTeleportPlayer.HasValue)
-            {
-                e.Handled = true;
-                StopCameraAnimation();
-                isDraggingBoard = true;
-                isTeleportClickCandidate = true;
-                dragStart = e.GetPosition(BoardViewport);
-                dragTranslationX = boardTranslation.X;
-                dragTranslationY = boardTranslation.Y;
-                BoardViewport.CaptureMouse();
-                BoardViewport.Cursor = Cursors.SizeAll;
-                return;
-            }
-
+            isTileClickCandidate = IsSelectingBoardTile;
             StopCameraAnimation();
             isDraggingBoard = true;
             dragStart = e.GetPosition(BoardViewport);
@@ -848,10 +885,10 @@ namespace Software_Project_P3_Death_Marble.Views
                 return;
 
             Point point = e.GetPosition(BoardViewport);
-            if (isTeleportClickCandidate &&
+            if (isTileClickCandidate &&
                 (Math.Abs(point.X - dragStart.X) > 5 || Math.Abs(point.Y - dragStart.Y) > 5))
             {
-                isTeleportClickCandidate = false;
+                isTileClickCandidate = false;
             }
 
             boardTranslation.X = dragTranslationX + point.X - dragStart.X;
@@ -864,23 +901,33 @@ namespace Software_Project_P3_Death_Marble.Views
                 return;
 
             Point releasePoint = e.GetPosition(BoardViewport);
-            bool selectTile = pendingTeleportPlayer.HasValue &&
-                isTeleportClickCandidate &&
+            bool selectTile = IsSelectingBoardTile &&
+                isTileClickCandidate &&
                 Math.Abs(releasePoint.X - dragStart.X) <= 5 &&
                 Math.Abs(releasePoint.Y - dragStart.Y) <= 5;
 
             isDraggingBoard = false;
-            isTeleportClickCandidate = false;
+            isTileClickCandidate = false;
             BoardViewport.ReleaseMouseCapture();
-            BoardViewport.Cursor = pendingTeleportPlayer.HasValue
+            BoardViewport.Cursor = IsSelectingBoardTile
                 ? Cursors.Cross
                 : Cursors.Hand;
 
             if (selectTile)
             {
                 int destination = GetTileIndexAtViewportPoint(releasePoint);
-                if (destination >= 0 && destination != pendingTeleportSourceTile)
+                if (gameState?.TrapPlacementTiles.Contains(destination) == true)
+                {
+                    SendGameCommand(new GameCommand
+                    {
+                        Type = GameCommandType.SelectTrapTile,
+                        TileIndex = destination
+                    });
+                }
+                else if (pendingTeleportPlayer.HasValue)
+                {
                     QueueTeleportDestination(destination);
+                }
             }
 
             e.Handled = true;
@@ -1665,6 +1712,7 @@ namespace Software_Project_P3_Death_Marble.Views
             pendingTeleportPlayer = null;
             pendingTeleportSourceTile = -1;
             TeleportTargetOverlay.Visibility = Visibility.Collapsed;
+            TrapPlacementOverlay.Visibility = Visibility.Collapsed;
             if (RollControlHost.IsMouseCaptured)
                 Mouse.Capture(null);
             GameDice.StopRolling();

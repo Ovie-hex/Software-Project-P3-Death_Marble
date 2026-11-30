@@ -19,7 +19,8 @@ namespace Software_Project_P3_Death_Marble
         SelectTeleportDestination,
         UseCard,
         SelectCardTarget,
-        CancelCardTarget
+        CancelCardTarget,
+        SelectTrapTile
     }
 
     internal sealed class GameCommand
@@ -98,6 +99,8 @@ namespace Software_Project_P3_Death_Marble
         public bool IsWaitingForPath { get; set; }
         public bool IsWaitingForTeleport { get; set; }
         public bool IsWaitingForCardTarget { get; set; }
+        public List<int> TrapPlacementTiles { get; set; } = new();
+        public List<int> TrappedTiles { get; set; } = new();
     }
 
     internal sealed class GamePlayerSnapshot

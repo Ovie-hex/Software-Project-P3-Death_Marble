@@ -11,11 +11,28 @@ namespace Software_Project_P3_Death_Marble
     internal sealed class Game_Manager : IDisposable
     {
         private const int MaxRound = 40;
-        private const int SuddenDeathRound = 20;
+        private const int SuddenDeathRound = 21;
+
+        private sealed record SuddenDeathMilestone(
+            int Round,
+            int GlobalHpLoss,
+            int HealReductionPercent,
+            bool DoublesDamage);
+
+        private static readonly SuddenDeathMilestone[] SuddenDeathMilestones =
+        {
+            new(21, 5, 10, false),
+            new(25, 10, 20, false),
+            new(29, 15, 40, true),
+            new(33, 20, 75, true),
+            new(37, 25, 100, true)
+        };
 
         private readonly Random random = new();
         private readonly Connector.BindableEvent connector;
         private readonly Dictionary<int, int> prisonTurns = new();
+        private readonly Dictionary<int, int> previousTileIndices = new();
+        private readonly HashSet<int> appliedSuddenDeathMilestones = new();
         private List<int> turnOrder = new();
         private PendingCardTarget? pendingCardTarget;
         private int? pendingTeleportPlayer;
@@ -116,8 +133,13 @@ namespace Software_Project_P3_Death_Marble
                 .Select(id => new Player(id, $"PLAYER {id}", stage.Map.Start!))
                 .ToList();
             prisonTurns.Clear();
+            previousTileIndices.Clear();
+            appliedSuddenDeathMilestones.Clear();
             foreach (int id in turnOrder)
+            {
                 prisonTurns[id] = 0;
+                previousTileIndices[id] = -1;
+            }
 
             CurrentPlayerIndex = 0;
             CurrentRound = 1;
@@ -185,7 +207,7 @@ namespace Software_Project_P3_Death_Marble
                 Publish(
                     GameMessageType.PathSelectionRequired,
                     playerId: CurrentPlayer.Id,
-                    optionIndices: currentTile.Next.Select(GetTileIndex).ToList());
+                    pathOptions: BuildPathOptions(currentTile));
                 return;
             }
 
@@ -200,22 +222,123 @@ namespace Software_Project_P3_Death_Marble
             MoveToTile(CurrentPlayer, currentTile.Next[0]);
         }
 
+        private List<PathChoiceOption> BuildPathOptions(TileData currentTile)
+        {
+            int previousIndex = previousTileIndices.TryGetValue(CurrentPlayer.Id, out int index)
+                ? index
+                : -1;
+
+            List<PathChoiceOption> options = currentTile.Next
+                .Select((tile, pathIndex) => new PathChoiceOption
+                {
+                    PathIndex = pathIndex,
+                    TileIndex = GetTileIndex(tile),
+                    Direction = GetPathDirection(currentTile, tile),
+                    Weight = MeasurePathWeight(tile),
+                    IsPreviousTile = GetTileIndex(tile) == previousIndex && previousIndex >= 0
+                })
+                .ToList();
+
+            Dictionary<PathDirection, int> countsByDirection = options
+                .Where(option => option.Direction != PathDirection.None)
+                .GroupBy(option => option.Direction)
+                .ToDictionary(group => group.Key, group => group.Count());
+
+            foreach (PathChoiceOption option in options)
+            {
+                option.HasCardinalDirection = option.Direction != PathDirection.None;
+                option.IsDirectionUnique = option.HasCardinalDirection &&
+                    countsByDirection[option.Direction] == 1;
+                option.IsSelectable = option.IsDirectionUnique && !option.IsPreviousTile;
+            }
+
+            int highestWeight = options
+                .Where(option => option.IsSelectable)
+                .Select(option => option.Weight)
+                .DefaultIfEmpty(-1)
+                .Max();
+
+            foreach (PathChoiceOption option in options)
+                option.IsRecommended = option.IsSelectable && option.Weight == highestWeight;
+
+            return options;
+        }
+
+        private static PathDirection GetPathDirection(TileData source, TileData destination)
+        {
+            double deltaX = destination.Position.X - source.Position.X;
+            double deltaY = destination.Position.Y - source.Position.Y;
+            double absX = Math.Abs(deltaX);
+            double absY = Math.Abs(deltaY);
+
+            if (absX == 0 && absY == 0)
+                return PathDirection.None;
+            if (absX > absY)
+                return deltaX < 0 ? PathDirection.Left : PathDirection.Right;
+            if (absY > absX)
+                return deltaY < 0 ? PathDirection.Up : PathDirection.Down;
+
+            return PathDirection.None;
+        }
+
+        private int MeasurePathWeight(TileData firstTile)
+        {
+            int weight = 0;
+            TileData? tile = firstTile;
+            HashSet<int> visited = new();
+
+            for (int distance = 0; distance < 6 && tile != null; distance++)
+            {
+                int tileIndex = GetTileIndex(tile);
+                if (tileIndex < 0 || !visited.Add(tileIndex))
+                    break;
+
+                if (tile.Type is TileType.Heal or TileType.Teleport)
+                    weight++;
+
+                if (tile.Next.Count != 1)
+                    break;
+
+                tile = tile.Next[0];
+            }
+
+            return weight;
+        }
+
+        private static string GetDirectionLabel(PathDirection direction)
+        {
+            return direction switch
+            {
+                PathDirection.Up => "위쪽",
+                PathDirection.Down => "아래쪽",
+                PathDirection.Left => "왼쪽",
+                PathDirection.Right => "오른쪽",
+                _ => "알 수 없는"
+            };
+        }
+
         private void SelectPath(int pathIndex)
         {
-            if (!IsGameRunning || !IsWaitingForPath || CurrentPlayer.CurrentTile == null)
+            if (!IsGameRunning || !IsWaitingForPath || CurrentPlayer.CurrentTile is not TileData currentTile)
                 return;
 
-            List<TileData> choices = CurrentPlayer.CurrentTile.Next;
+            List<TileData> choices = currentTile.Next;
             if (pathIndex < 0 || pathIndex >= choices.Count)
                 throw new ArgumentOutOfRangeException(nameof(pathIndex));
 
+            PathChoiceOption? selectedPath = BuildPathOptions(currentTile)
+                .FirstOrDefault(option => option.PathIndex == pathIndex);
+            if (selectedPath == null || !selectedPath.IsSelectable)
+                return;
+
             IsWaitingForPath = false;
-            Log($"{CurrentPlayer.Name}이(가) {pathIndex + 1}번 경로를 선택했습니다.");
+            Log($"{CurrentPlayer.Name}이(가) {GetDirectionLabel(selectedPath.Direction)} 방향을 선택했습니다.");
             MoveToTile(CurrentPlayer, choices[pathIndex]);
         }
 
         private void MoveToTile(Player player, TileData tile)
         {
+            previousTileIndices[player.Id] = GetTileIndex(player.CurrentTile);
             player.CurrentTile = tile;
             RemainingMoves = Math.Max(0, RemainingMoves - 1);
             Publish(
@@ -281,7 +404,6 @@ namespace Software_Project_P3_Death_Marble
             if (requiresTeleportChoice)
                 return;
 
-            ApplyArrivalDamage(player);
             if (CheckGameOver())
                 return;
             if (pendingCardTarget != null)
@@ -347,6 +469,7 @@ namespace Software_Project_P3_Death_Marble
             TileData destination = CurrentStage.Map.Tiles[destinationIndex];
             pendingTeleportPlayer = null;
             pendingTeleportSourceTile = -1;
+            previousTileIndices[player.Id] = GetTileIndex(player.CurrentTile);
             player.CurrentTile = destination;
             Publish(GameMessageType.PlayerMoved, playerId: player.Id, value: destinationIndex);
             string destinationLabel = GetTileLabel(destination);
@@ -372,18 +495,10 @@ namespace Software_Project_P3_Death_Marble
             }
 
             TileData destination = holes[random.Next(holes.Count)];
+            previousTileIndices[player.Id] = GetTileIndex(player.CurrentTile);
             player.CurrentTile = destination;
             Publish(GameMessageType.PlayerMoved, playerId: player.Id, value: GetTileIndex(destination));
             Log($"{player.Name}: 다른 Hole 타일 {GetTileIndex(destination)}로 이동했습니다.");
-        }
-
-        private void ApplyArrivalDamage(Player player)
-        {
-            if (CurrentRound >= SuddenDeathRound && !player.IsEliminated)
-            {
-                ChangeHP(player, -5);
-                Log($"{player.Name}: 서든 데스 HP -5");
-            }
         }
 
         private void UseCard(int cardIndex)
@@ -552,12 +667,15 @@ namespace Software_Project_P3_Death_Marble
             if (destinations.Count == 0)
                 return;
 
+            previousTileIndices[player.Id] = GetTileIndex(player.CurrentTile);
             player.CurrentTile = destinations[random.Next(destinations.Count)];
             Publish(GameMessageType.PlayerMoved, playerId: player.Id, value: GetTileIndex(player.CurrentTile));
         }
 
         private void SwapPlayerPositions(Player first, Player second)
         {
+            previousTileIndices[first.Id] = GetTileIndex(first.CurrentTile);
+            previousTileIndices[second.Id] = GetTileIndex(second.CurrentTile);
             (first.CurrentTile, second.CurrentTile) = (second.CurrentTile, first.CurrentTile);
             Publish(GameMessageType.PlayerMoved, playerId: first.Id, value: GetTileIndex(first.CurrentTile));
             Publish(GameMessageType.PlayerMoved, playerId: second.Id, value: GetTileIndex(second.CurrentTile));
@@ -567,6 +685,9 @@ namespace Software_Project_P3_Death_Marble
         {
             List<Player> alive = Players.Where(player => !player.IsEliminated).ToList();
             List<TileData?> tiles = alive.Select(player => player.CurrentTile).ToList();
+            Dictionary<int, int> oldPositions = alive.ToDictionary(
+                player => player.Id,
+                player => GetTileIndex(player.CurrentTile));
             for (int index = tiles.Count - 1; index > 0; index--)
             {
                 int swapIndex = random.Next(index + 1);
@@ -575,6 +696,7 @@ namespace Software_Project_P3_Death_Marble
 
             for (int index = 0; index < alive.Count; index++)
             {
+                previousTileIndices[alive[index].Id] = oldPositions[alive[index].Id];
                 alive[index].CurrentTile = tiles[index];
                 Publish(GameMessageType.PlayerMoved, playerId: alive[index].Id, value: GetTileIndex(tiles[index]));
             }
@@ -621,10 +743,36 @@ namespace Software_Project_P3_Death_Marble
             };
         }
 
-        private void ChangeHP(Player player, int delta)
+        private void ChangeHP(
+            Player player,
+            int delta,
+            bool applyIncomingDamageMultiplier = true)
         {
             if (player.IsEliminated || delta == 0)
                 return;
+
+            if (delta < 0)
+            {
+                long damage = Math.Abs((long)delta);
+                if (applyIncomingDamageMultiplier &&
+                    GetCurrentSuddenDeathMilestone()?.DoublesDamage == true)
+                {
+                    damage *= 2;
+                }
+
+                delta = -(int)Math.Min(int.MaxValue, damage);
+            }
+            else
+            {
+                int healReduction = GetCurrentSuddenDeathMilestone()?.HealReductionPercent ?? 0;
+                delta = (int)Math.Floor(delta * (100 - healReduction) / 100.0);
+                if (delta <= 0)
+                {
+                    if (healReduction >= 100)
+                        Log($"{player.Name}: ROUND {CurrentRound}부터 회복 효과가 비활성화됩니다.");
+                    return;
+                }
+            }
 
             int oldHp = player.HP;
             if (delta < 0)
@@ -640,6 +788,12 @@ namespace Software_Project_P3_Death_Marble
             if (player.IsEliminated)
                 Log($"{player.Name} 탈락!");
             Publish(GameMessageType.StateChanged, playerId: player.Id, value: player.HP);
+        }
+
+        private SuddenDeathMilestone? GetCurrentSuddenDeathMilestone()
+        {
+            return SuddenDeathMilestones
+                .LastOrDefault(milestone => milestone.Round <= CurrentRound);
         }
 
         private void EndTurn()
@@ -667,6 +821,12 @@ namespace Software_Project_P3_Death_Marble
                         EndGameByHP();
                         return;
                     }
+
+                    if (CurrentRound >= SuddenDeathRound && ApplySuddenDeathMilestone())
+                    {
+                        if (CheckGameOver())
+                            return;
+                    }
                 }
 
                 Player next = CurrentPlayer;
@@ -684,6 +844,20 @@ namespace Software_Project_P3_Death_Marble
                 Publish(GameMessageType.StateChanged);
                 return;
             }
+        }
+
+        private bool ApplySuddenDeathMilestone()
+        {
+            SuddenDeathMilestone? milestone = SuddenDeathMilestones
+                .FirstOrDefault(item => item.Round == CurrentRound);
+            if (milestone == null || !appliedSuddenDeathMilestones.Add(CurrentRound))
+                return false;
+
+            Log($"ROUND {CurrentRound}: 전체 플레이어 HP -{milestone.GlobalHpLoss}");
+            foreach (Player player in Players.Where(player => !player.IsEliminated).ToList())
+                ChangeHP(player, -milestone.GlobalHpLoss, applyIncomingDamageMultiplier: false);
+
+            return true;
         }
 
         private bool CheckGameOver()
@@ -772,9 +946,6 @@ namespace Software_Project_P3_Death_Marble
                 CurrentPlayerId = CurrentPlayerId,
                 CurrentRound = CurrentRound,
                 MaximumRound = MaxRound,
-                PreferredDiceChance = Players.Count == 0
-                    ? 0
-                    : DiceProbability.PreferredChance(CurrentPlayer.HP, CurrentPlayer.MaxHP),
                 IsSuddenDeath = CurrentRound >= SuddenDeathRound,
                 RemainingMoves = RemainingMoves,
                 IsGameRunning = IsGameRunning,
@@ -794,7 +965,8 @@ namespace Software_Project_P3_Death_Marble
             int? winnerId = null,
             int cardIndex = -1,
             bool isImmediateCard = false,
-            List<int>? optionIndices = null)
+            List<int>? optionIndices = null,
+            List<PathChoiceOption>? pathOptions = null)
         {
             if (disposed)
                 return;
@@ -809,7 +981,8 @@ namespace Software_Project_P3_Death_Marble
                 WinnerId = winnerId,
                 CardIndex = cardIndex,
                 IsImmediateCard = isImmediateCard,
-                OptionIndices = optionIndices ?? new List<int>()
+                OptionIndices = optionIndices ?? new List<int>(),
+                PathOptions = pathOptions ?? new List<PathChoiceOption>()
             });
         }
 

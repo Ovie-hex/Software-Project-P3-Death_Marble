@@ -47,6 +47,28 @@ namespace Software_Project_P3_Death_Marble
         Error
     }
 
+    internal enum PathDirection
+    {
+        None,
+        Up,
+        Down,
+        Left,
+        Right
+    }
+
+    internal sealed class PathChoiceOption
+    {
+        public int PathIndex { get; set; }
+        public int TileIndex { get; set; } = -1;
+        public PathDirection Direction { get; set; }
+        public int Weight { get; set; }
+        public bool IsPreviousTile { get; set; }
+        public bool HasCardinalDirection { get; set; }
+        public bool IsDirectionUnique { get; set; }
+        public bool IsSelectable { get; set; }
+        public bool IsRecommended { get; set; }
+    }
+
     internal sealed class GameManagerMessage
     {
         public GameMessageType Type { get; set; }
@@ -58,6 +80,7 @@ namespace Software_Project_P3_Death_Marble
         public int CardIndex { get; set; } = -1;
         public bool IsImmediateCard { get; set; }
         public List<int> OptionIndices { get; set; } = new();
+        public List<PathChoiceOption> PathOptions { get; set; } = new();
     }
 
     internal sealed class GameStateSnapshot
@@ -67,7 +90,6 @@ namespace Software_Project_P3_Death_Marble
         public int CurrentPlayerId { get; set; } = -1;
         public int CurrentRound { get; set; } = 1;
         public int MaximumRound { get; set; }
-        public double PreferredDiceChance { get; set; }
         public bool IsSuddenDeath { get; set; }
         public int RemainingMoves { get; set; }
         public bool IsGameRunning { get; set; }

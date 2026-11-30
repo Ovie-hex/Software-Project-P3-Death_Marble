@@ -117,20 +117,33 @@
                             Visibility="Collapsed"
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"
-                            MaxWidth="420"
+                            MaxWidth="440"
                             Padding="18"
                             Background="#F01B1014"
                             BorderBrush="#F4A64B"
                             BorderThickness="3">
                         <StackPanel>
-                            <TextBlock Text="SELECT NEXT TILE"
+                            <TextBlock Text="갈림길 방향을 선택하세요"
                                        FontFamily="Consolas"
-                                       FontSize="18"
+                                       FontSize="17"
                                        FontWeight="Bold"
                                        Foreground="#F2C27D"
                                        Margin="0,0,0,10"/>
-                            <WrapPanel x:Name="PathChoiceButtons"
-                                       HorizontalAlignment="Center"/>
+                            <Grid x:Name="PathChoiceButtons"
+                                  Width="252"
+                                  Height="252"
+                                  HorizontalAlignment="Center">
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="*"/>
+                                    <RowDefinition Height="*"/>
+                                </Grid.RowDefinitions>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                            </Grid>
                         </StackPanel>
                     </Border>
 

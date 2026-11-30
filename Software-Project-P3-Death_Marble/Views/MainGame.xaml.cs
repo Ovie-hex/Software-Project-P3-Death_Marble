@@ -190,6 +190,7 @@ namespace Software_Project_P3_Death_Marble.Views
                     GameDice.Roll(message.Value);
                     break;
                 case GameMessageType.PlayerMoved:
+                    ClearPathChoiceButtons();
                     PathChoiceOverlay.Visibility = Visibility.Collapsed;
                     if (characters.TryGetValue(message.PlayerId, out PixelCharacter? movingCharacter))
                     {
@@ -204,11 +205,13 @@ namespace Software_Project_P3_Death_Marble.Views
                     break;
                 case GameMessageType.MovementFinished:
                     moveTimer?.Stop();
+                    ClearPathChoiceButtons();
+                    PathChoiceOverlay.Visibility = Visibility.Collapsed;
                     if (characters.TryGetValue(message.PlayerId, out PixelCharacter? arrivedCharacter))
                         arrivedCharacter.StopWalking();
                     break;
                 case GameMessageType.PathSelectionRequired:
-                    ShowPathChoices(message.OptionIndices);
+                    ShowPathChoices(message.PathOptions, message.PlayerId);
                     break;
                 case GameMessageType.TeleportSelectionRequired:
                     pendingTeleportPlayer = message.PlayerId;
@@ -1055,21 +1058,20 @@ namespace Software_Project_P3_Death_Marble.Views
 
         private void UpdateDiceChoiceLabels()
         {
-            if (DiceChoicePanel == null || gameState == null || turnOrder.Count == 0)
+            if (DiceChoicePanel == null || gameState == null || turnOrder.Count == 0 ||
+                !playerHP.TryGetValue(gameState.CurrentPlayerId, out int hp))
                 return;
 
-            double preferredChance = gameState.PreferredDiceChance;
+            double[] probabilities = hoveredDiceChoice is int preferred
+                ? DiceProbability.GetDistribution(preferred, hp, MaxHP)
+                : Enumerable.Repeat(1.0 / 6, 6).ToArray();
 
             foreach (Button choice in DiceChoicePanel.Children.OfType<Button>())
             {
                 int number = (int)choice.Tag;
                 StackPanel label = (StackPanel)choice.Content;
                 TextBlock probability = (TextBlock)label.Children[1];
-                double chance = hoveredDiceChoice == null
-                    ? 1.0 / 6
-                    : number == hoveredDiceChoice
-                        ? preferredChance
-                        : (1 - preferredChance) / 5;
+                double chance = probabilities[number - 1];
                 probability.Text = $"{chance:P1}";
 
                 choice.Background = number == hoveredDiceChoice
@@ -1237,39 +1239,70 @@ namespace Software_Project_P3_Death_Marble.Views
             SendGameCommand(new GameCommand { Type = GameCommandType.AdvanceMovement });
         }
 
-        private void ShowPathChoices(IReadOnlyList<int> optionIndices)
+        private void ShowPathChoices(
+            IReadOnlyList<PathChoiceOption> options,
+            int currentPlayerId)
         {
             moveTimer?.Stop();
-            PathChoiceButtons.Children.Clear();
+            ClearPathChoiceButtons();
 
-            for (int option = 0; option < optionIndices.Count; option++)
+            (PathDirection Direction, int Row, int Column, string Arrow)[] directions =
             {
-                int pathIndex = option;
-                int tileIndex = optionIndices[option];
-                if (tileIndex < 0 || tileIndex >= stage.Map.Tiles.Count)
+                (PathDirection.Up, 0, 1, "↑"),
+                (PathDirection.Left, 1, 0, "←"),
+                (PathDirection.Right, 1, 2, "→"),
+                (PathDirection.Down, 2, 1, "↓")
+            };
+
+            foreach (var direction in directions)
+            {
+                PathChoiceOption[] matchingOptions = options
+                    .Where(option => option.Direction == direction.Direction && option.IsSelectable)
+                    .ToArray();
+                if (matchingOptions.Length != 1)
                     continue;
 
-                TileData choice = stage.Map.Tiles[tileIndex];
-                string tileName = GetTileName(choice);
-                string label = string.IsNullOrWhiteSpace(tileName)
-                    ? $"{choice.Position.X}, {choice.Position.Y}"
-                    : $"{tileName} ({choice.Position.X}, {choice.Position.Y})";
+                PathChoiceOption choice = matchingOptions[0];
 
                 Button button = new()
                 {
-                    Content = $"{option + 1}. {label}",
+                    Content = direction.Arrow,
+                    Width = 76,
+                    Height = 76,
+                    Margin = new Thickness(2),
+                    Padding = new Thickness(3),
                     Background = new SolidColorBrush(Color.FromRgb(83, 49, 94)),
-                    Foreground = Brushes.White,
                     BorderBrush = Brushes.PeachPuff,
                     BorderThickness = new Thickness(2),
-                    Padding = new Thickness(10, 7, 10, 7),
-                    Margin = new Thickness(4),
+                    Foreground = Brushes.White,
                     FontFamily = new FontFamily("Consolas"),
+                    FontSize = 30,
                     FontWeight = FontWeights.Bold,
-                    Cursor = Cursors.Hand
+                    Cursor = Cursors.Hand,
+                    ToolTip = $"{direction.Arrow} 방향 경로 선택"
                 };
+
+                Grid.SetRow(button, direction.Row);
+                Grid.SetColumn(button, direction.Column);
+                PathChoiceButtons.Children.Add(button);
+
+                SolidColorBrush buttonBrush = (SolidColorBrush)button.Background;
+                if (choice.IsRecommended)
+                {
+                    buttonBrush.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation
+                    {
+                        From = Colors.Gold,
+                        To = Color.FromRgb(83, 49, 94),
+                        Duration = TimeSpan.FromMilliseconds(500),
+                        AutoReverse = true,
+                        RepeatBehavior = RepeatBehavior.Forever
+                    });
+                }
+
+                int pathIndex = choice.PathIndex;
                 button.Click += (_, _) =>
                 {
+                    ClearPathChoiceButtons();
                     PathChoiceOverlay.Visibility = Visibility.Collapsed;
                     SendGameCommand(new GameCommand
                     {
@@ -1278,10 +1311,32 @@ namespace Software_Project_P3_Death_Marble.Views
                     });
                     moveTimer?.Start();
                 };
-                PathChoiceButtons.Children.Add(button);
+            }
+
+            if (playerPositions.TryGetValue(currentPlayerId, out int currentTileIndex) &&
+                currentTileIndex >= 0 && currentTileIndex < stage.Map.Tiles.Count)
+            {
+                Border currentTileVisual = CreateTile(stage.Map.Tiles[currentTileIndex]);
+                currentTileVisual.Width = 72;
+                currentTileVisual.Height = 72;
+                currentTileVisual.BorderThickness = new Thickness(2);
+                Grid.SetRow(currentTileVisual, 1);
+                Grid.SetColumn(currentTileVisual, 1);
+                PathChoiceButtons.Children.Add(currentTileVisual);
             }
 
             PathChoiceOverlay.Visibility = Visibility.Visible;
+        }
+
+        private void ClearPathChoiceButtons()
+        {
+            foreach (Button button in PathChoiceButtons.Children.OfType<Button>())
+            {
+                if (button.Background is SolidColorBrush brush)
+                    brush.BeginAnimation(SolidColorBrush.ColorProperty, null);
+            }
+
+            PathChoiceButtons.Children.Clear();
         }
         private string GetTileName(TileData tile)
         {
@@ -1602,6 +1657,8 @@ namespace Software_Project_P3_Death_Marble.Views
         private void StopAnimations()
         {
             moveTimer?.Stop();
+            ClearPathChoiceButtons();
+            PathChoiceOverlay.Visibility = Visibility.Collapsed;
             rollHoldTimer.Stop();
             isRollPressActive = false;
             ResetDiceChoiceUI();

@@ -34,7 +34,7 @@ namespace Software_Project_P3_Death_Marble.Views
                 removeStageEvent.Destroy();
             };
 
-            UpdatePlayerPreview();
+            UpdateBotCountOptions();
             RequestStageLoad();
         }
 
@@ -105,7 +105,21 @@ namespace Software_Project_P3_Death_Marble.Views
             if (PlayerPreviewPanel == null)
                 return;
 
-            UpdatePlayerPreview();
+            UpdateBotCountOptions();
+        }
+
+        private void UpdateBotCountOptions()
+        {
+            int previous = Math.Max(0, BotCountCombo.SelectedIndex);
+            int total = PlayerCountCombo.SelectedIndex + 2;
+            BotCountCombo.ItemsSource = Enumerable.Range(0, total + 1);
+            BotCountCombo.SelectedIndex = Math.Min(previous, total);
+        }
+
+        private void BotCountCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (PlayerPreviewPanel != null)
+                UpdatePlayerPreview();
         }
 
         // 참가 플레이어 표시
@@ -119,7 +133,8 @@ namespace Software_Project_P3_Death_Marble.Views
             {
                 TextBlock playerText = new TextBlock
                 {
-                    Text = $"■ PLAYER {i}",
+                    Text = NPC.IsBotSlot(i, count, BotCountCombo.SelectedIndex)
+                        ? $"■ BOT {i}" : $"■ PLAYER {i}",
                     FontFamily = new FontFamily("Consolas"),
                     FontSize = 17,
                     FontWeight = FontWeights.Bold,
@@ -226,6 +241,7 @@ namespace Software_Project_P3_Death_Marble.Views
             GameSettings settings = new GameSettings
             {
                 PlayerCount = PlayerCountCombo.SelectedIndex + 2,
+                BotCount = BotCountCombo.SelectedIndex,
                 Stage = selectedStage,
                 StageName = selectedStage.Name
             };
@@ -238,6 +254,7 @@ namespace Software_Project_P3_Death_Marble.Views
     public class GameSettings : EventArgs
     {
         public int PlayerCount { get; set; }
+        public int BotCount { get; set; }
 
         public string StageName { get; set; } = "";
 

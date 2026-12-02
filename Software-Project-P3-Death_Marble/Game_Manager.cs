@@ -40,6 +40,7 @@ namespace Software_Project_P3_Death_Marble
         private PendingTrapPlacement? pendingTrapPlacement;
         private int? pendingTeleportPlayer;
         private int pendingTeleportSourceTile = -1;
+        private bool botUsedCardThisTurn;
         private bool disposed;
 
         private sealed record PendingCardTarget(
@@ -82,10 +83,18 @@ namespace Software_Project_P3_Death_Marble
         {
             try
             {
+                if (IsGameRunning && CurrentPlayer.IsBot &&
+                    command.Type is not (GameCommandType.Initialize or
+                        GameCommandType.AdvanceBotTurn or GameCommandType.AdvanceMovement))
+                    return;
+
                 switch (command.Type)
                 {
                     case GameCommandType.Initialize:
-                        InitializeGame(command.Stage, command.TurnOrder);
+                        InitializeGame(command.Stage, command.TurnOrder, command.BotCount);
+                        break;
+                    case GameCommandType.AdvanceBotTurn:
+                        AdvanceBotTurn();
                         break;
                     case GameCommandType.RollDice:
                         RollDice(command.PreferredDiceNumber);
@@ -119,7 +128,7 @@ namespace Software_Project_P3_Death_Marble
             }
         }
 
-        private void InitializeGame(StageData? stage, IReadOnlyList<int> requestedOrder)
+        private void InitializeGame(StageData? stage, IReadOnlyList<int> requestedOrder, int botCount)
         {
             if (stage == null)
                 throw new ArgumentNullException(nameof(stage));
@@ -129,6 +138,8 @@ namespace Software_Project_P3_Death_Marble
             {
                 throw new ArgumentException("플레이어 턴 순서가 올바르지 않습니다.");
             }
+            if (botCount < 0 || botCount > requestedOrder.Count)
+                throw new ArgumentOutOfRangeException(nameof(botCount));
             if (stage.Map.Start == null)
                 throw new InvalidOperationException("스테이지에 시작 타일이 없습니다.");
 
@@ -140,7 +151,11 @@ namespace Software_Project_P3_Death_Marble
             CurrentStage = stage;
             turnOrder = requestedOrder.ToList();
             Players = Enumerable.Range(1, turnOrder.Count)
-                .Select(id => new Player(id, $"PLAYER {id}", stage.Map.Start!))
+                .Select(id =>
+                {
+                    bool isBot = NPC.IsBotSlot(id, turnOrder.Count, botCount);
+                    return new Player(id, isBot ? $"BOT {id}" : $"PLAYER {id}", stage.Map.Start!, isBot);
+                })
                 .ToList();
             prisonTurns.Clear();
             previousTileIndices.Clear();
@@ -158,6 +173,7 @@ namespace Software_Project_P3_Death_Marble
             IsGameRunning = true;
             IsMoving = false;
             HasRolledThisTurn = false;
+            botUsedCardThisTurn = false;
             IsWaitingForPath = false;
             pendingTeleportPlayer = null;
             pendingTeleportSourceTile = -1;
@@ -168,6 +184,56 @@ namespace Software_Project_P3_Death_Marble
             Log("턴 순서: " + string.Join(" → ", turnOrder.Select(id => $"P{id}")));
             Log($"{CurrentPlayer.Name}의 턴입니다.");
             Publish(GameMessageType.StateChanged);
+        }
+
+        private void AdvanceBotTurn()
+        {
+            if (!IsGameRunning || !CurrentPlayer.IsBot)
+                return;
+
+            Player bot = CurrentPlayer;
+            if (pendingTrapPlacement is { } placement)
+            {
+                SelectTrapTile(placement.TileIndices[random.Next(placement.TileIndices.Count)]);
+            }
+            else if (pendingCardTarget is { } cardTarget)
+            {
+                int targetId = NPC.ChooseTarget(cardTarget.OwnerId, Players);
+                SelectCardTarget(targetId);
+            }
+            else if (IsWaitingForTeleport && CurrentStage != null)
+            {
+                int destination = NPC.ChooseTeleportDestination(
+                    CurrentStage.Map, pendingTeleportSourceTile, random);
+                SelectTeleportDestination(destination);
+            }
+            else if (IsWaitingForPath && bot.CurrentTile is { } tile)
+            {
+                PathChoiceOption? path = NPC.ChoosePath(
+                    BuildPathOptions(tile, previousTileIndices[bot.Id]), random);
+                if (path != null)
+                    SelectPath(path.PathIndex);
+                else
+                {
+                    IsWaitingForPath = false;
+                    RemainingMoves = 0;
+                    FinishMovement();
+                }
+            }
+            else if (!IsMoving && !HasRolledThisTurn)
+            {
+                int cardIndex = botUsedCardThisTurn ? -1 : bot.Cards.FindIndex(card =>
+                    card.Usable && (!card.HasTrapEffect || GetTrapPlacementTiles(bot).Count > 0));
+                if (cardIndex >= 0)
+                {
+                    botUsedCardThisTurn = true;
+                    UseCard(cardIndex);
+                }
+                else
+                {
+                    RollDice(preferredNumber: null);
+                }
+            }
         }
 
         private void RollDice(int? preferredNumber)
@@ -943,6 +1009,7 @@ namespace Software_Project_P3_Death_Marble
             pendingTrapPlacement = null;
             RemainingMoves = 0;
             HasRolledThisTurn = false;
+            botUsedCardThisTurn = false;
 
             while (IsGameRunning)
             {
@@ -1028,9 +1095,10 @@ namespace Software_Project_P3_Death_Marble
             pendingTrapPlacement = null;
             RemainingMoves = 0;
             HasRolledThisTurn = false;
+            botUsedCardThisTurn = false;
             string message = winner == null
                 ? "게임 종료: 공동 결과"
-                : $"PLAYER {winner.Id} 승리!";
+                : $"{winner.Name} 승리!";
             Log(message);
             Publish(GameMessageType.GameEnded, winnerId: winner?.Id, text: message);
         }
@@ -1076,6 +1144,7 @@ namespace Software_Project_P3_Death_Marble
                     TileIndex = GetTileIndex(player.CurrentTile),
                     PrisonTurns = prisonTurns.TryGetValue(player.Id, out int turns) ? turns : 0,
                     IsEliminated = player.IsEliminated,
+                    IsBot = player.IsBot,
                     Cards = player.Cards.Select(CloneCard).ToList()
                 }).ToList(),
                 TurnOrder = turnOrder.ToList(),

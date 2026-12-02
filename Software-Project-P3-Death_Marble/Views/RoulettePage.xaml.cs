@@ -16,11 +16,13 @@ namespace Software_Project_P3_Death_Marble.Views
         private readonly List<int> remainingPlayers = new();
         private readonly List<int> turnOrder = new();
 
+        private readonly int playerCount;
+        private readonly int botCount;
         private bool isSpinning = false;
 
         public event EventHandler<List<int>>? RouletteCompleted;
 
-        public RoulettePage(int playerCount)
+        public RoulettePage(int playerCount, int botCount = 0)
         {
             InitializeComponent();
 
@@ -30,6 +32,9 @@ namespace Software_Project_P3_Death_Marble.Views
                     nameof(playerCount),
                     "플레이어 수는 2~4명이어야 합니다.");
             }
+
+            this.playerCount = playerCount;
+            this.botCount = botCount;
 
             for (int i = 1; i <= playerCount; i++)
             {
@@ -43,6 +48,12 @@ namespace Software_Project_P3_Death_Marble.Views
         // =====================================
         // 플레이어 색상
         // =====================================
+
+        private string GetPlayerName(int player)
+        {
+            return NPC.IsBotSlot(player, playerCount, botCount)
+                ? $"BOT {player}" : $"PLAYER {player}";
+        }
 
         private Brush GetPlayerColor(int player)
         {
@@ -133,7 +144,8 @@ namespace Software_Project_P3_Death_Marble.Views
 
                 TextBlock label = new TextBlock
                 {
-                    Text = $"P{remainingPlayers[i]}",
+                    Text = NPC.IsBotSlot(remainingPlayers[i], playerCount, botCount)
+                        ? $"B{remainingPlayers[i]}" : $"P{remainingPlayers[i]}",
                     FontFamily = new FontFamily("Consolas"),
                     FontSize = 27,
                     FontWeight = FontWeights.Black,
@@ -221,7 +233,7 @@ namespace Software_Project_P3_Death_Marble.Views
                 remainingPlayers.Remove(selectedPlayer);
 
                 RouletteStatusText.Text =
-                    $"PLAYER {selectedPlayer} 선택!";
+                    $"{GetPlayerName(selectedPlayer)} 선택!";
 
                 UpdateTurnOrder();
 
@@ -282,7 +294,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
                 TextBlock text = new TextBlock
                 {
-                    Text = $"{i + 1}  →  PLAYER {player}",
+                    Text = $"{i + 1}  →  {GetPlayerName(player)}",
                     FontFamily = new FontFamily("Consolas"),
                     FontSize = 17,
                     FontWeight = FontWeights.Bold,

@@ -16,6 +16,10 @@ namespace Software_Project_P3_Death_Marble.Views
     public partial class MainGame : UserControl
     {
         private readonly int playerCount;
+        private readonly int botCount;
+        private bool IsSimulation => botCount == playerCount;
+        private bool IsBotTurn => gameState?.Players.Any(player =>
+            player.Id == gameState.CurrentPlayerId && player.IsBot) == true;
         private readonly List<int> turnOrder;
         private readonly StageData stage;
         private readonly Game_Manager gameManager;
@@ -38,6 +42,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
         private DispatcherTimer? moveTimer;
         private readonly DispatcherTimer rollHoldTimer;
+        private readonly DispatcherTimer botTimer;
         private int pendingTargetCardIndex = -1;
         private int pendingTargetOwner = -1;
         private bool pendingTargetIsImmediate;
@@ -48,7 +53,7 @@ namespace Software_Project_P3_Death_Marble.Views
         private int? pendingTeleportPlayer;
         private int pendingTeleportSourceTile = -1;
         private bool IsSelectingBoardTile => pendingTeleportPlayer.HasValue ||
-            gameState?.TrapPlacementTiles.Count > 0;
+            (!IsBotTurn && gameState?.TrapPlacementTiles.Count > 0);
 
         private bool isMoving;
         private bool isRolling;
@@ -104,6 +109,11 @@ namespace Software_Project_P3_Death_Marble.Views
         }
 
         public MainGame(int playerCount, List<int> turnOrder, StageData stage)
+            : this(playerCount, turnOrder, stage, 0)
+        {
+        }
+
+        public MainGame(int playerCount, List<int> turnOrder, StageData stage, int botCount)
         {
             InitializeComponent();
 
@@ -120,7 +130,11 @@ namespace Software_Project_P3_Death_Marble.Views
                     nameof(turnOrder));
             }
 
+            if (botCount < 0 || botCount > playerCount)
+                throw new ArgumentOutOfRangeException(nameof(botCount));
+
             this.playerCount = playerCount;
+            this.botCount = botCount;
             this.turnOrder = new List<int>(turnOrder);
             this.stage = stage ?? throw new ArgumentNullException(nameof(stage));
             BoardNameText.Text = string.IsNullOrWhiteSpace(stage.Name)
@@ -149,6 +163,19 @@ namespace Software_Project_P3_Death_Marble.Views
             };
             rollHoldTimer.Tick += RollHoldTimer_Tick;
 
+            botTimer = new DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(IsSimulation ? 110 : 450)
+            };
+            botTimer.Tick += (_, _) =>
+            {
+                botTimer.Stop();
+                if (CanAdvanceBot())
+                    SendGameCommand(new GameCommand { Type = GameCommandType.AdvanceBotTurn });
+            };
+            if (IsSimulation)
+                GameDice.Visibility = Visibility.Collapsed;
+
             boardTransform.Children.Add(boardScale);
             boardTransform.Children.Add(boardTranslation);
             BoardCanvas.RenderTransform = boardTransform;
@@ -157,6 +184,13 @@ namespace Software_Project_P3_Death_Marble.Views
             {
                 FitBoardToViewport();
                 RefreshHand();
+                ScheduleBot();
+            };
+            Unloaded += (_, _) =>
+            {
+                isClosing = true;
+                StopAnimations();
+                DisposeGameConnections();
             };
 
             CreateBoard();
@@ -166,7 +200,8 @@ namespace Software_Project_P3_Death_Marble.Views
             {
                 Type = GameCommandType.Initialize,
                 Stage = this.stage,
-                TurnOrder = this.turnOrder.ToList()
+                TurnOrder = this.turnOrder.ToList(),
+                BotCount = botCount
             });
         }
 
@@ -174,6 +209,28 @@ namespace Software_Project_P3_Death_Marble.Views
         {
             if (!isClosing)
                 gameConnector.Fire(GameConnectorNames.GameManager, command);
+        }
+
+        private bool CanAdvanceBot()
+        {
+            return IsLoaded && !isClosing && !isRolling && IsBotTurn &&
+                gameState is { IsGameRunning: true } state &&
+                (state.IsWaitingForPath || state.IsWaitingForTeleport || state.IsWaitingForCardTarget ||
+                    (!state.IsMoving && !state.HasRolledThisTurn));
+        }
+
+        private void ScheduleBot()
+        {
+            if (CanAdvanceBot())
+                botTimer.Start();
+            else
+                botTimer.Stop();
+        }
+
+        private string GetPlayerName(int playerId)
+        {
+            return NPC.IsBotSlot(playerId, playerCount, botCount)
+                ? $"BOT {playerId}" : $"PLAYER {playerId}";
         }
 
         private void GameConnector_OnInvoke(string sender, dynamic? payload)
@@ -190,8 +247,16 @@ namespace Software_Project_P3_Death_Marble.Views
                     AddGameLog(message.Text);
                     break;
                 case GameMessageType.DiceRolled:
-                    DiceText.Text = "ROLLING...";
-                    GameDice.Roll(message.Value);
+                    isRolling = true;
+                    if (IsSimulation)
+                    {
+                        GameDice_RollCompleted(GameDice, message.Value);
+                    }
+                    else
+                    {
+                        DiceText.Text = "ROLLING...";
+                        GameDice.Roll(message.Value);
+                    }
                     break;
                 case GameMessageType.PlayerMoved:
                     ClearPathChoiceButtons();
@@ -215,9 +280,13 @@ namespace Software_Project_P3_Death_Marble.Views
                         arrivedCharacter.StopWalking();
                     break;
                 case GameMessageType.PathSelectionRequired:
-                    ShowPathChoices(message.PathOptions, message.PlayerId);
+                    moveTimer?.Stop();
+                    if (!IsBotTurn)
+                        ShowPathChoices(message.PathOptions, message.PlayerId);
                     break;
                 case GameMessageType.TeleportSelectionRequired:
+                    if (IsBotTurn)
+                        break;
                     pendingTeleportPlayer = message.PlayerId;
                     pendingTeleportSourceTile = message.Value;
                     TeleportTargetText.Text = $"PLAYER {message.PlayerId}: 맵을 드래그해 이동한 뒤 목적지 타일을 클릭하세요.";
@@ -225,7 +294,8 @@ namespace Software_Project_P3_Death_Marble.Views
                     BoardViewport.Cursor = Cursors.Cross;
                     break;
                 case GameMessageType.CardTargetSelectionRequired:
-                    ShowCardTargetSelection(message);
+                    if (!IsBotTurn)
+                        ShowCardTargetSelection(message);
                     break;
                 case GameMessageType.GameEnded:
                     StopAnimations();
@@ -244,6 +314,7 @@ namespace Software_Project_P3_Death_Marble.Views
             UpdateTurnDisplay();
             RefreshHand();
             UpdateRollButtonState();
+            ScheduleBot();
         }
 
         private void ApplyGameState(GameStateSnapshot? snapshot)
@@ -293,7 +364,7 @@ namespace Software_Project_P3_Death_Marble.Views
                 if (characterHealthBars.TryGetValue(player.Id, out ProgressBar? healthBar))
                 {
                     healthBar.Value = player.HP;
-                    healthBar.ToolTip = $"PLAYER {player.Id} · HP {player.HP} / {player.MaxHP}";
+                    healthBar.ToolTip = $"{player.Name} · HP {player.HP} / {player.MaxHP}";
                     if (player.IsEliminated)
                         healthBar.Visibility = Visibility.Collapsed;
                 }
@@ -356,7 +427,8 @@ namespace Software_Project_P3_Death_Marble.Views
                 trapIcons.Add(index, icon);
             }
 
-            TrapPlacementOverlay.Visibility = candidates.Count > 0
+            TrapPlacementOverlay.Visibility = candidates.Count > 0 &&
+                !NPC.IsBotSlot(snapshot.CurrentPlayerId, playerCount, botCount)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
@@ -609,7 +681,7 @@ namespace Software_Project_P3_Death_Marble.Views
                     Background = Brushes.DarkSlateGray,
                     BorderBrush = Brushes.Black,
                     BorderThickness = new Thickness(1),
-                    ToolTip = $"PLAYER {player} · HP {MaxHP} / {MaxHP}",
+                    ToolTip = $"{GetPlayerName(player)} · HP {MaxHP} / {MaxHP}",
                     IsHitTestVisible = false
                 };
                 characterHealthBars[player] = healthBar;
@@ -699,7 +771,7 @@ namespace Software_Project_P3_Death_Marble.Views
             Point from = new(Canvas.GetLeft(character), Canvas.GetTop(character));
             Point to = GetCharacterPosition(player, tileIndex);
 
-            Duration duration = TimeSpan.FromMilliseconds(380);
+            Duration duration = TimeSpan.FromMilliseconds(IsSimulation ? 65 : 380);
             CubicEase easing = new() { EasingMode = EasingMode.EaseOut };
 
             AnimateCanvasElement(character, from, to, duration, easing);
@@ -993,7 +1065,7 @@ namespace Software_Project_P3_Death_Marble.Views
             StackPanel panel = new();
             panel.Children.Add(new TextBlock
             {
-                Text = $"PLAYER {player}",
+                Text = GetPlayerName(player),
                 Foreground = GetPlayerColor(player),
                 FontFamily = new FontFamily("Consolas"),
                 FontSize = 16,
@@ -1034,12 +1106,12 @@ namespace Software_Project_P3_Death_Marble.Views
 
             int player = gameState.CurrentPlayerId;
 
-            CurrentTurnText.Text = $"PLAYER {player}";
+            CurrentTurnText.Text = GetPlayerName(player);
             CurrentTurnText.Foreground = GetPlayerColor(player);
             RoundText.Text = $"ROUND {currentRound:00} / {gameState.MaximumRound}";
 
             bool suddenDeath = gameState.IsSuddenDeath;
-            SuddenDeathText.Text = suddenDeath ? "SUDDEN DEATH" : "NORMAL MODE";
+            SuddenDeathText.Text = suddenDeath ? "SUDDEN DEATH" : IsSimulation ? "SIMULATION" : "NORMAL MODE";
             SuddenDeathText.Foreground = suddenDeath
                 ? Brushes.OrangeRed
                 : Brushes.Bisque;
@@ -1222,6 +1294,7 @@ namespace Software_Project_P3_Death_Marble.Views
         {
             return gameState != null &&
                    gameState.IsGameRunning &&
+                   !IsBotTurn &&
                    !gameState.IsMoving &&
                    !gameState.HasRolledThisTurn &&
                    !gameState.IsWaitingForPath &&
@@ -1272,7 +1345,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
             moveTimer = new DispatcherTimer
             {
-                Interval = TimeSpan.FromMilliseconds(430)
+                Interval = TimeSpan.FromMilliseconds(IsSimulation ? 80 : 430)
             };
             moveTimer.Tick += MoveTimer_Tick;
             moveTimer.Start();
@@ -1506,7 +1579,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
                 TextBlock playerLabel = new()
                 {
-                    Text = $"PLAYER {player}  ·  {playerCards[player].Count}/3",
+                    Text = $"{GetPlayerName(player)}  ·  {playerCards[player].Count}/3",
                     Foreground = GetPlayerColor(player),
                     FontFamily = new FontFamily("Consolas"),
                     FontWeight = FontWeights.Bold,
@@ -1579,6 +1652,7 @@ namespace Software_Project_P3_Death_Marble.Views
                         FontWeight = FontWeights.Bold,
                         IsEnabled = !gameEnded &&
                                     player == activePlayer &&
+                                    !IsBotTurn &&
                                     !hasRolledThisTurn &&
                                     !isMoving &&
                                     !isRolling &&
@@ -1638,7 +1712,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
                 Button targetButton = new()
                 {
-                    Content = $"PLAYER {target}\nHP {hp} / {MaxHP}",
+                    Content = $"{GetPlayerName(target)}\nHP {hp} / {MaxHP}",
                     Width = 125,
                     Height = 48,
                     Margin = new Thickness(3),
@@ -1676,7 +1750,7 @@ namespace Software_Project_P3_Death_Marble.Views
         private void UpdateRollButtonState()
         {
             if (gameState == null ||
-                gameEnded || isClosing || isRolling ||
+                gameEnded || isClosing || isRolling || IsBotTurn ||
                 gameState.IsMoving || gameState.HasRolledThisTurn ||
                 gameState.IsWaitingForPath || gameState.IsWaitingForTeleport ||
                 gameState.IsWaitingForCardTarget)
@@ -1693,8 +1767,9 @@ namespace Software_Project_P3_Death_Marble.Views
             {
                 Player result = new(
                     entry.Key,
-                    $"PLAYER {entry.Key}",
-                    new TileData());
+                    GetPlayerName(entry.Key),
+                    new TileData(),
+                    NPC.IsBotSlot(entry.Key, playerCount, botCount));
 
                 result.TakeDamage(MaxHP - entry.Value);
                 return result;
@@ -1703,6 +1778,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
         private void StopAnimations()
         {
+            botTimer.Stop();
             moveTimer?.Stop();
             ClearPathChoiceButtons();
             PathChoiceOverlay.Visibility = Visibility.Collapsed;

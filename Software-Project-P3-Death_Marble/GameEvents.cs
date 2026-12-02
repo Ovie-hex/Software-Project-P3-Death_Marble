@@ -20,7 +20,8 @@ namespace Software_Project_P3_Death_Marble
         UseCard,
         SelectCardTarget,
         CancelCardTarget,
-        SelectTrapTile
+        SelectTrapTile,
+        AdvanceBotTurn
     }
 
     internal sealed class GameCommand
@@ -28,6 +29,7 @@ namespace Software_Project_P3_Death_Marble
         public GameCommandType Type { get; set; }
         public StageData? Stage { get; set; }
         public List<int> TurnOrder { get; set; } = new();
+        public int BotCount { get; set; }
         public int? PreferredDiceNumber { get; set; }
         public int Index { get; set; } = -1;
         public int TileIndex { get; set; } = -1;
@@ -112,6 +114,7 @@ namespace Software_Project_P3_Death_Marble
         public int TileIndex { get; set; } = -1;
         public int PrisonTurns { get; set; }
         public bool IsEliminated { get; set; }
+        public bool IsBot { get; set; }
         public List<CardData> Cards { get; set; } = new();
     }
 

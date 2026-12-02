@@ -71,7 +71,7 @@ namespace Software_Project_P3_Death_Marble.Views
 
                 currentTurnOrder.Clear();
 
-                ShowRoulettePage(settings.PlayerCount);
+                StartConfiguredGame();
             };
 
             MainContainer.Children.Add(page);
@@ -81,12 +81,31 @@ namespace Software_Project_P3_Death_Marble.Views
         // 룰렛 화면
         // =====================================
 
+        private void StartConfiguredGame()
+        {
+            if (currentSettings == null)
+                return;
+
+            int playerCount = currentSettings.PlayerCount;
+            if (currentSettings.BotCount == playerCount)
+            {
+                int[] order = Enumerable.Range(1, playerCount).ToArray();
+                Random.Shared.Shuffle(order);
+                currentTurnOrder = order.ToList();
+                ShowMainGame();
+            }
+            else
+            {
+                ShowRoulettePage(playerCount);
+            }
+        }
+
         private void ShowRoulettePage(int playerCount)
         {
             MainContainer.Children.Clear();
 
             RoulettePage page =
-                new RoulettePage(playerCount);
+                new RoulettePage(playerCount, currentSettings?.BotCount ?? 0);
 
             page.RouletteCompleted += (s, turnOrder) =>
             {
@@ -113,7 +132,8 @@ namespace Software_Project_P3_Death_Marble.Views
             MainGame page = new MainGame(
                 currentSettings.PlayerCount,
                 currentTurnOrder,
-                currentSettings.Stage);
+                currentSettings.Stage,
+                currentSettings.BotCount);
 
             page.ExitRequested += (s, e) =>
             {
@@ -124,7 +144,7 @@ namespace Software_Project_P3_Death_Marble.Views
             {
                 var players=page.ResultPlayers();
                 var result=new ResultPage(); result.ShowResult(players,players.FirstOrDefault(p=>p.Id==winner));
-                result.ReplayRequested+=(_,_)=>ShowRoulettePage(currentSettings.PlayerCount);
+                result.ReplayRequested+=(_,_)=>StartConfiguredGame();
                 result.MainMenuRequested+=(_,_)=>ShowInitPage();
                 MainContainer.Children.Clear(); MainContainer.Children.Add(result);
             };

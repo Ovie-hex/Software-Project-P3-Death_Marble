@@ -1,188 +1,58 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Linq;
 
 namespace Software_Project_P3_Death_Marble
 {
-    internal sealed class NPC
+    internal static class NPC
     {
-        private readonly Random random = new();
-
-        // 선호 주사위 숫자 선택
-        public int SelectPreferredNumber()
+        // 전체 플레이어 중 마지막 botCount명에 해당하는 번호를 봇으로 판별한다.
+        // 예를 들어 4명 중 봇이 1명이면 4번 플레이어가 봇이다.
+        public static bool IsBotSlot(int playerId, int playerCount, int botCount)
         {
-            return random.Next(1, 7);
+            return playerId > playerCount - botCount;
         }
 
-        // 갈림길 자동 선택
-        public int SelectPath(
-            IReadOnlyList<PathChoiceOption> options)
+        // 갈림길에서 선택 가능하고 추천 표시가 붙은 경로만 후보로 남긴다.
+        public static PathChoiceOption? ChoosePath(
+            IEnumerable<PathChoiceOption> options, Random random)
         {
-            return options
-                .Where(option => option.IsSelectable)
-                .OrderByDescending(option => option.Weight)
-                .ThenBy(option => random.Next())
-                .Select(option => option.PathIndex)
-                .DefaultIfEmpty(-1)
-                .First();
+            PathChoiceOption[] recommended = options
+                .Where(option => option.IsSelectable && option.IsRecommended)
+                .ToArray();
+
+            // 후보가 없으면 null을 반환하고, 있으면 그중 하나를 무작위로 선택한다.
+            return recommended.Length == 0
+                ? null
+                : recommended[random.Next(recommended.Length)];
         }
 
-        // 사용할 카드 선택
-        public int SelectCard(
-            Player self,
-            IReadOnlyList<Player> players)
-        {
-            int bestIndex = -1;
-            double bestScore = 0;
-
-            for (int i = 0; i < self.Cards.Count; i++)
-            {
-                CardData card = self.Cards[i];
-
-                if (!card.Usable)
-                    continue;
-
-                double score = EvaluateCard(
-                    card, self, players);
-
-                if (score > bestScore)
-                {
-                    bestScore = score;
-                    bestIndex = i;
-                }
-            }
-
-            return bestIndex;
-        }
-
-        // 카드 효과 평가
-        private double EvaluateCard(
-            CardData card,
-            Player self,
-            IReadOnlyList<Player> players)
-        {
-            double score = 0;
-
-            var enemies = players
-                .Where(p => p.Id != self.Id &&
-                            !p.IsEliminated)
-                .ToList();
-
-            foreach (EffectData effect in card.Effects)
-            {
-                switch (effect.Type)
-                {
-                    case EffectType.Heal:
-
-                        if (effect.Target == TargetType.Self)
-                        {
-                            int recovery = Math.Min(
-                                effect.Amount,
-                                Math.Max(0, self.MaxHP - self.HP));
-
-                            score += self.HP <= 30
-                                ? recovery * 2.0
-                                : recovery * 0.8;
-                        }
-                        break;
-
-                    case EffectType.Damage:
-
-                        if (effect.Target == TargetType.Self)
-                        {
-                            score -= effect.Amount * 2.0;
-                        }
-                        else if (
-                            effect.Target == TargetType.Other &&
-                            enemies.Count > 0)
-                        {
-                            Player target = enemies
-                                .OrderBy(p => p.HP)
-                                .First();
-
-                            score += effect.Amount;
-
-                            if (target.HP <= effect.Amount)
-                                score += 100;
-                        }
-                        else if (
-                            effect.Target == TargetType.All)
-                        {
-                            score += enemies.Count *
-                                     effect.Amount;
-
-                            score -= effect.Amount * 2.0;
-                        }
-                        break;
-                }
-            }
-
-            return score;
-        }
-
-        // 카드 사용 대상 선택
-        public int SelectTarget(
-            Player self,
-            IReadOnlyList<Player> players,
-            IReadOnlyList<int> allowedTargets)
+        // 자신과 탈락한 플레이어를 제외하고, 현재 체력이 가장 낮은 상대를 선택한다.
+        public static int ChooseTarget(int ownerId, IEnumerable<Player> players)
         {
             return players
-                .Where(p => p.Id != self.Id &&
-                            !p.IsEliminated &&
-                            allowedTargets.Contains(p.Id))
-                .OrderBy(p => p.HP)
-                .Select(p => p.Id)
-                .DefaultIfEmpty(-1)
-                .First();
+                .Where(player => player.Id != ownerId && !player.IsEliminated)
+                .OrderBy(player => player.HP)
+                .First().Id;
         }
 
-        // 순간이동 목적지 선택
-        public int SelectTeleportDestination(
-            Player self,
-            StageData stage,
-            IReadOnlyList<int> allowedTiles)
+        // 이동할 수 있는 타일을 걸러낸 뒤 우선순위에 따라 목적지를 선택한다.
+        public static int ChooseTeleportDestination(MapData map, int sourceIndex, Random random)
         {
-            return allowedTiles
-                .Where(index =>
-                    index >= 0 &&
-                    index < stage.Map.Tiles.Count)
-                .OrderByDescending(index =>
-                    EvaluateTile(
-                        stage.Map.Tiles[index], self))
-                .Select(index => index)
-                .DefaultIfEmpty(-1)
-                .First();
-        }
-
-        // 타일 평가 함수
-        public double EvaluateTile(
-            TileData tile,
-            Player self)
-        {
-            return tile.Type switch
-            {
-                TileType.Heal =>
-                    Math.Min(
-                        tile.Amount,
-                        Math.Max(0, self.MaxHP - self.HP))
-                    * (self.HP <= 30 ? 2.0 : 1.0),
-
-                TileType.Card =>
-                    self.Cards.Count < 3 ? 20 : 0,
-
-                TileType.Damage =>
-                    self.HP <= tile.Amount
-                        ? -1000
-                        : -tile.Amount,
-
-                TileType.Prison => -30,
-
-                TileType.Hole => -25,
-
-                TileType.Teleport => 10,
-
-                _ => 0
-            };
+            return map.Tiles
+                // 타일마다 맵에서의 인덱스를 함께 저장한다.
+                .Select((tile, index) => (Tile: tile, Index: index))
+                // 출발 타일과 순간이동 타일을 제외한다.
+                // 시작 타일은 순간이동 타입이어도 후보에 포함할 수 있다.
+                .Where(item => item.Index != sourceIndex &&
+                    (item.Tile.Type != TileType.Teleport || ReferenceEquals(item.Tile, map.Start)))
+                // 회복 타일을 가장 먼저, 피해 타일을 가장 뒤에 배치한다.
+                .OrderByDescending(item => item.Tile.Type == TileType.Heal)
+                .ThenBy(item => item.Tile.Type == TileType.Damage)
+                // 우선순위가 같은 후보끼리는 무작위로 순서를 정한다.
+                .ThenBy(_ => random.Next())
+                // 정렬 결과에서 첫 번째 타일의 인덱스를 반환한다.
+                .First().Index;
         }
     }
 }

@@ -103,6 +103,7 @@ namespace Software_Project_P3_Death_Marble
         public bool IsWaitingForCardTarget { get; set; }
         public List<int> TrapPlacementTiles { get; set; } = new();
         public List<int> TrappedTiles { get; set; } = new();
+        public List<TrapSnapshot> Traps { get; set; } = new();
     }
 
     internal sealed class GamePlayerSnapshot
@@ -117,5 +118,12 @@ namespace Software_Project_P3_Death_Marble
         public bool IsBot { get; set; }
         public List<CardData> Cards { get; set; } = new();
     }
+    internal sealed class TrapSnapshot
+    {
+        public int TileIndex { get; set; }
 
+        public int OwnerId { get; set; }
+
+        public int Damage { get; set; }
+    }
 }

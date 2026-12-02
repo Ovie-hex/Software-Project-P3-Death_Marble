@@ -33,7 +33,7 @@ namespace Software_Project_P3_Death_Marble.Views
         private readonly Dictionary<int, int> prisonTurns = new();
         private readonly List<Point> tilePositions = new();
         private readonly List<Border> boardTiles = new();
-        private readonly Dictionary<int, TextBlock> trapIcons = new();
+        private readonly Dictionary<int, StackPanel> trapIcons = new();
         private GameStateSnapshot? gameState;
 
         private readonly ScaleTransform boardScale = new(1, 1);
@@ -391,47 +391,124 @@ namespace Software_Project_P3_Death_Marble.Views
             }
         }
 
+
         private void UpdateTrapTiles(GameStateSnapshot snapshot)
         {
             List<int> candidates = snapshot.TrapPlacementTiles;
-            foreach (int index in (gameState?.TrapPlacementTiles ?? new()).Except(candidates))
+
+            // 기존 설치 후보 타일 색상 복원
+            foreach (int index in
+                (gameState?.TrapPlacementTiles ?? new()).Except(candidates))
             {
-                boardTiles[index].Background = new SolidColorBrush(Color.FromRgb(53, 35, 41));
+                boardTiles[index].Background =
+                    new SolidColorBrush(Color.FromRgb(53, 35, 41));
+
                 boardTiles[index].BorderBrush = Brushes.Goldenrod;
             }
 
-            foreach (int index in candidates.Except(gameState?.TrapPlacementTiles ?? new()))
+            // 설치 가능한 타일 강조
+            foreach (int index in
+                candidates.Except(gameState?.TrapPlacementTiles ?? new()))
             {
                 boardTiles[index].Background = Brushes.DarkMagenta;
                 boardTiles[index].BorderBrush = Brushes.Violet;
             }
 
-            foreach (int index in trapIcons.Keys.Except(snapshot.TrappedTiles).ToList())
+            // 발동되어 사라진 함정 제거
+            foreach (int index in
+                trapIcons.Keys.Except(snapshot.TrappedTiles).ToList())
             {
-                ((Grid)boardTiles[index].Child).Children.Remove(trapIcons[index]);
+                ((Grid)boardTiles[index].Child)
+                    .Children.Remove(trapIcons[index]);
+
                 trapIcons.Remove(index);
+
+                // 기존 일반 타일 색상으로 복원
+                boardTiles[index].Background =
+                    new SolidColorBrush(Color.FromRgb(53, 35, 41));
+
+                boardTiles[index].BorderBrush = Brushes.Goldenrod;
             }
 
-            foreach (int index in snapshot.TrappedTiles.Except(trapIcons.Keys))
+            // 새로 설치된 함정 표시
+            foreach (TrapSnapshot trap in snapshot.Traps)
             {
+                int index = trap.TileIndex;
+
+                if (index < 0 || index >= boardTiles.Count)
+                    continue;
+
+                if (trapIcons.ContainsKey(index))
+                    continue;
+
+                // 함정을 설치한 플레이어의 색상
+                Brush ownerColor = GetPlayerColor(trap.OwnerId);
+
+                // 함정 아이콘과 피해량을 담는 패널
+                StackPanel trapPanel = new()
+                {
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center,
+
+                    IsHitTestVisible = false
+                };
+
+                // 함정 아이콘
                 TextBlock icon = new()
                 {
                     Text = "⚠",
-                    FontSize = 30,
-                    Foreground = Brushes.Violet,
-                    HorizontalAlignment = HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = "함정"
+                    FontSize = 26,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ownerColor,
+                    TextAlignment = TextAlignment.Center
                 };
-                ((Grid)boardTiles[index].Child).Children.Add(icon);
-                trapIcons.Add(index, icon);
+
+                // 함정 피해량 표시
+                TextBlock damageText = new()
+                {
+                    Text = $"-{trap.Damage}",
+                    FontSize = 20,
+                    FontWeight = FontWeights.Bold,
+                    Foreground = ownerColor,
+                    TextAlignment = TextAlignment.Center
+                };
+
+                trapPanel.Children.Add(icon);
+                trapPanel.Children.Add(damageText);
+
+                // 타일 테두리도 설치자 색상으로 변경
+                boardTiles[index].BorderBrush = ownerColor;
+
+                // 설치자 색상을 어둡게 적용
+                if (ownerColor is SolidColorBrush colorBrush)
+                {
+                    Color color = colorBrush.Color;
+
+                    boardTiles[index].Background =
+                        new SolidColorBrush(Color.FromRgb(
+                            (byte)(color.R * 0.2),
+                            (byte)(color.G * 0.2),
+                            (byte)(color.B * 0.2)));
+                }
+
+                // 함정 UI 추가
+                ((Grid)boardTiles[index].Child)
+                    .Children.Add(trapPanel);
+
+                trapIcons.Add(index, trapPanel);
             }
 
-            TrapPlacementOverlay.Visibility = candidates.Count > 0 &&
-                !NPC.IsBotSlot(snapshot.CurrentPlayerId, playerCount, botCount)
+            // 함정 설치 안내 UI
+            TrapPlacementOverlay.Visibility =
+                candidates.Count > 0 &&
+                !NPC.IsBotSlot(
+                    snapshot.CurrentPlayerId,
+                    playerCount,
+                    botCount)
                 ? Visibility.Visible
                 : Visibility.Collapsed;
         }
+
 
         private Brush GetPlayerColor(int player)
         {

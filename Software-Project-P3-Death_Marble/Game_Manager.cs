@@ -1160,7 +1160,14 @@ namespace Software_Project_P3_Death_Marble
                 IsWaitingForTeleport = IsWaitingForTeleport,
                 IsWaitingForCardTarget = IsWaitingForCardTarget,
                 TrapPlacementTiles = pendingTrapPlacement?.TileIndices.ToList() ?? new(),
-                TrappedTiles = traps.Keys.ToList()
+                TrappedTiles = traps.Keys.ToList(),
+
+                Traps = traps.Select(entry => new TrapSnapshot
+                {
+                    TileIndex = entry.Key,
+                    OwnerId = entry.Value.OwnerId,
+                    Damage = entry.Value.Damage
+                }).ToList()
             };
         }
 

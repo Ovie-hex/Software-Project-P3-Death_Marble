@@ -92,11 +92,11 @@ namespace Software_Project_P3_Death_Marble
                 {
                     Card("삼도천 통행료", "저승으로 가는 길에도 통행료는 붙습니다. 자신에게 피해 10.", 2, false,
                         Effect(EffectType.Damage, TargetType.Self, 1, 10)),
-                    Card("염라의 검은 봉투", "봉투를 열면 무작위 상대에게 치명적인 판결이 내려집니다.", 1, false,
+                    Card("염라의 검은 봉투", "봉투를 열면 무작위 상대에게 치명적인 판결이 내려집니다. (무작위 인원 즉사)", 1, false,
                         Effect(EffectType.Damage, TargetType.Random, 1, 100)),
                     Card("망자의 회복 부적", "저승길에서 숨을 고릅니다. 체력을 25 회복합니다.", 2,
                         Effect(EffectType.Heal, TargetType.Self, 1, 25)),
-                    Card("업보의 메아리", "업보가 상대에게 두 번 돌아갑니다.", 2,
+                    Card("업보의 메아리", "업보가 상대에게 두 번 돌아갑니다. (총 데미지 16)", 2,
                         Effect(EffectType.Damage, TargetType.Other, 2, 8)),
                     Card("혼백 교환권", "상대와 자리를 바꾸어 운명을 뒤집습니다.", 2,
                         Effect(EffectType.Swap, TargetType.Other, 1, 1)),
